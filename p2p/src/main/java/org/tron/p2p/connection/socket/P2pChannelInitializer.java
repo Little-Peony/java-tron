@@ -22,6 +22,25 @@ public class P2pChannelInitializer extends ChannelInitializer<NioSocketChannel> 
 
   private static final int REJECTION_WRITE_TIMEOUT_SECONDS = 2;
 
+  /** JVM system property that sets the per-connection kernel receive buffer, in bytes. */
+  static final String RCVBUF_PROPERTY = "tron.p2p.rcvbuf";
+
+  private static final int DEFAULT_RCVBUF_BYTES = 256 * 1024;
+
+  /**
+   * SO_RCVBUF for every peer connection. A value of 0 or less leaves SO_RCVBUF unset, so Linux
+   * keeps auto-tuning the receive window up to the third value of net.ipv4.tcp_rmem.
+   */
+  private static final int RCVBUF_BYTES = resolveRcvBuf(System.getProperty(RCVBUF_PROPERTY));
+
+  static {
+    if (RCVBUF_BYTES > 0) {
+      logger.info("P2P SO_RCVBUF is {} bytes per connection", RCVBUF_BYTES);
+    } else {
+      logger.info("P2P SO_RCVBUF is not set, the kernel auto-tunes the receive window");
+    }
+  }
+
   private final String remoteId;
 
   // TCP STATUS probe mode, independent of UDP discovery.
@@ -59,7 +78,9 @@ public class P2pChannelInitializer extends ChannelInitializer<NioSocketChannel> 
 
       // Keep incomplete pre-HELLO frames from retaining a normal 256 KiB receive buffer.
       ch.config().setRecvByteBufAllocator(new P2pRecvByteBufAllocator(channel));
-      ch.config().setOption(ChannelOption.SO_RCVBUF, 256 * 1024);
+      if (RCVBUF_BYTES > 0) {
+        ch.config().setOption(ChannelOption.SO_RCVBUF, RCVBUF_BYTES);
+      }
 
       // Route STATUS-probe and regular peer cleanup separately.
       ch.closeFuture().addListener((ChannelFutureListener) future -> {
@@ -81,6 +102,18 @@ public class P2pChannelInitializer extends ChannelInitializer<NioSocketChannel> 
     } catch (Exception e) {
       logger.error("Unexpected initChannel error", e);
       ch.close();
+    }
+  }
+
+  /** Parses the receive buffer property; a missing or malformed value keeps the default. */
+  static int resolveRcvBuf(String value) {
+    if (StringUtils.isBlank(value)) {
+      return DEFAULT_RCVBUF_BYTES;
+    }
+    try {
+      return Integer.parseInt(value.trim());
+    } catch (NumberFormatException e) {
+      return DEFAULT_RCVBUF_BYTES;
     }
   }
 
