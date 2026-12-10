@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts, stops and checks the block-propagation A/B test node in this directory.
+# Runs the block-propagation A/B test node in this directory and records the window of each arm.
 #
 #   ./node.sh start              arms 1, 2 and 1'
 #   ./node.sh start rcvbuf0      arm 3: adds -Dtron.p2p.rcvbuf=0
@@ -8,6 +8,9 @@
 #   ./node.sh height             head block number of this node
 #   ./node.sh check              congestion control, SO_RCVBUF log line, and cc/rb of each p2p connection
 #   ./node.sh load TPS MIN       sets txgen.json to send TPS transactions per second for MIN minutes
+#   ./node.sh begin NAME PEER    starts window NAME (e.g. arm1-sg): start block, metrics, RTT, ss sampling
+#   ./node.sh end NAME           ends window NAME: end block, metrics, stats, TCP memory; stops sampling
+#   ./node.sh collect NAME       moves the files of NAME, and copies the logs written since begin, to ab/NAME
 #
 # The node runs build/libs/FullNode.jar with node.conf (config-<site>.conf plus this machine's
 # SR key) and the database in output-directory.
@@ -18,6 +21,43 @@ match='build/libs/FullNode.jar -c node.conf'
 head_number() {
   curl -s http://127.0.0.1:8090/wallet/getnowblock \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["block_header"]["raw_data"]["number"])'
+}
+
+# Writes "<head block number> <its timestamp in ms>" to a file; exits when the node does not answer.
+record_head() {
+  block=$(curl -s http://127.0.0.1:8090/wallet/getnowblock | python3 -c \
+    'import json,sys; h=json.load(sys.stdin)["block_header"]["raw_data"]; print(h["number"], h["timestamp"])' \
+    2> /dev/null)
+  re='^[0-9]+ [0-9]+$'
+  if ! [[ $block =~ $re ]]; then
+    echo "no head block from 127.0.0.1:8090: is the node running?" >&2
+    exit 1
+  fi
+  echo "$block" > "$1"
+}
+
+# A window is named <arm>-<site>, such as arm1-sg; every file of the window carries the name.
+check_name() {
+  re='^[a-z0-9]+-[a-z0-9]+$'
+  if ! [[ ${1:-} =~ $re ]]; then
+    echo "NAME is <arm>-<site>, for example arm1-sg" >&2
+    exit 1
+  fi
+}
+
+# Congestion control and receive buffer of each p2p connection, or only of those to one peer IP.
+conn_state() {
+  filter='( sport = :18888 or dport = :18888 )'
+  if [ -n "${1:-}" ]; then
+    filter="dst $1 and $filter"
+  fi
+  ss -tinm "$filter" | awk '
+    /^ESTAB/ { peer = $5; next }
+    peer != "" && / (cubic|bbr) / {
+      match($0, / (cubic|bbr) /); cc = substr($0, RSTART + 1, RLENGTH - 2)
+      rb = ""; if (match($0, /rb[0-9]+/)) rb = substr($0, RSTART, RLENGTH)
+      print "peer " peer "  " cc "  " rb; peer = ""
+    }'
 }
 
 start_node() {
@@ -84,13 +124,7 @@ case "${1:-}" in
   check)
     echo "net.ipv4.tcp_congestion_control = $(sysctl -n net.ipv4.tcp_congestion_control)"
     grep "P2P SO_RCVBUF" logs/tron.log | tail -1
-    ss -tinm '( sport = :18888 or dport = :18888 )' | awk '
-      /^ESTAB/ { peer = $5; next }
-      peer != "" && / (cubic|bbr) / {
-        match($0, / (cubic|bbr) /); cc = substr($0, RSTART + 1, RLENGTH - 2)
-        rb = ""; if (match($0, /rb[0-9]+/)) rb = substr($0, RSTART, RLENGTH)
-        print "peer " peer "  " cc "  " rb; peer = ""
-      }'
+    conn_state
     ;;
   load)
     tps=${2:-}
@@ -126,8 +160,91 @@ print('txgen.json: %d transactions at %d TPS for %d minutes, expiring %d minutes
       % (gen['totalTxCount'], tps, minutes, gen['expirationMillis'] // 60000))
 PY
     ;;
+  begin)
+    name=${2:-}
+    peer=${3:-}
+    check_name "$name"
+    re='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+    if ! [[ $peer =~ $re ]]; then
+      echo "usage: ./node.sh begin NAME PEER-IP" >&2
+      exit 1
+    fi
+    if [ -e "start-$name.txt" ]; then
+      echo "start-$name.txt exists: window $name has already begun" >&2
+      exit 1
+    fi
+    record_head "start-$name.txt"
+    curl -s http://127.0.0.1:9527/metrics > "metrics-start-$name.txt"
+    # Samples until ./node.sh end stops it, for at most one hour.
+    nohup ./ss_sample.sh "$peer" 18888 3600 > "ss-$name.log" 2>&1 &
+    echo $! > "ss-$name.pid"
+    echo "start block and time: $(cat "start-$name.txt")"
+    echo "sampling the p2p connection to $peer once a second into ss-$name.log"
+    state=$(conn_state "$peer")
+    echo "${state:-no p2p connection to $peer}"
+    ping -c 20 -q "$peer" | tail -1 | tee "rtt-$name.txt"
+    echo "last 3 blocks produced by this node:"
+    grep 'Generate block .* success' logs/tron.log | tail -3 | sed -E 's/.*Generate block ([0-9]+) success, trxs:([0-9]+),.*postponedCount: ([0-9]+), blockSize: ([0-9]+) B.*/  block \1  trxs \2  postponed \3  size \4/'
+    grep 'exceeds the producing time' logs/tron.log | tail -1
+    ;;
+  end)
+    name=${2:-}
+    check_name "$name"
+    if [ ! -f "start-$name.txt" ]; then
+      echo "start-$name.txt not found: run ./node.sh begin $name PEER-IP first" >&2
+      exit 1
+    fi
+    if [ -e "end-$name.txt" ]; then
+      echo "end-$name.txt exists: window $name has already ended" >&2
+      exit 1
+    fi
+    record_head "end-$name.txt"
+    curl -s http://127.0.0.1:9527/metrics > "metrics-end-$name.txt"
+    curl -s http://127.0.0.1:8090/monitor/getstatsinfo > "statsinfo-$name.json"
+    grep TCP: /proc/net/sockstat > "sockstat-$name.txt"
+    if [ -f "ss-$name.pid" ]; then
+      pid=$(cat "ss-$name.pid")
+      if ps -p "$pid" -o args= 2> /dev/null | grep -q ss_sample; then
+        kill "$pid"
+      fi
+      rm -f "ss-$name.pid"
+    fi
+    read -r first first_ts < "start-$name.txt"
+    read -r last last_ts < "end-$name.txt"
+    echo "end block and time: $last $last_ts"
+    echo "window $name: blocks $first to $last, $((last - first)) blocks in $(( (last_ts - first_ts) / 1000 )) s; sampling stopped"
+    cat "sockstat-$name.txt"
+    ;;
+  collect)
+    name=${2:-}
+    check_name "$name"
+    if [ ! -f "end-$name.txt" ]; then
+      echo "end-$name.txt not found: run ./node.sh end $name first" >&2
+      exit 1
+    fi
+    if pgrep -f 'txgen broadcast' > /dev/null; then
+      echo "waiting for txgen broadcast to finish"
+      while pgrep -f 'txgen broadcast' > /dev/null; do
+        sleep 5
+      done
+    fi
+    arm=${name%-*}
+    dir=ab/$name
+    mkdir -p "$dir"
+    # tron.log, and the files rotated out of it, written since the window began
+    find logs -maxdepth 1 -name 'tron*' -newer "start-$name.txt" -exec cp {} "$dir"/ \;
+    mv "start-$name.txt" "end-$name.txt" "rtt-$name.txt" "ss-$name.log" "metrics-start-$name.txt" \
+      "metrics-end-$name.txt" "statsinfo-$name.json" "sockstat-$name.txt" "$dir"/
+    if [ -f "broadcast-$arm.log" ]; then
+      mv "broadcast-$arm.log" "$dir"/
+    fi
+    if [ -f broadcast-report.txt ]; then
+      mv broadcast-report.txt "$dir/broadcast-report-$arm.txt"
+    fi
+    ls "$dir"
+    ;;
   *)
-    sed -n '2,10p' "$0"
+    sed -n '2,13p' "$0"
     exit 1
     ;;
 esac
