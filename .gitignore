@@ -57,3 +57,10 @@ Wallet
 
 /framework/propPath
 .cache
+
+# block-propagation A/B test: created on the test servers
+/node.conf
+/txgen.json
+/txgen-output/
+/LiteFullNode_output-directory.tgz*
+/ab/

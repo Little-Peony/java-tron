@@ -1,0 +1,19 @@
+{
+  "node": "http://127.0.0.1:8090",
+  "generate": {
+    "totalTxCount": 420000,
+    "receiverAddressCount": 10000,
+    "concurrency": 16,
+    "outputDir": "txgen-output",
+    "txType": { "transfer": 100, "transferTrc10": 0, "transferTrc20": 0 },
+    "transferAmount": 1,
+    "expirationMillis": 3600000,
+    "pq": { "enabled": true, "scheme": "ML_DSA_44", "seed": "PQ_SEED", "ratio": 100 }
+  },
+  "broadcast": {
+    "inputDir": "txgen-output",
+    "tpsLimit": 200,
+    "transport": "http",
+    "saveTxId": true
+  }
+}
