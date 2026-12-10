@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Starts, stops and checks the block-propagation A/B test node in this directory.
 #
-#   ./node.sh start            arms 1, 2 and 1'
-#   ./node.sh start rcvbuf0    arm 3: adds -Dtron.p2p.rcvbuf=0
-#   ./node.sh stop             returns after the process has exited
-#   ./node.sh height           head block number of this node
-#   ./node.sh check            congestion control, SO_RCVBUF log line, and cc/rb of each p2p connection
-#   ./node.sh load TPS MIN     sets txgen.json to send TPS transactions per second for MIN minutes
+#   ./node.sh start              arms 1, 2 and 1'
+#   ./node.sh start rcvbuf0      arm 3: adds -Dtron.p2p.rcvbuf=0
+#   ./node.sh stop               waits until the head block is not this node's own, then stops it
+#   ./node.sh restart [rcvbuf0]  stop, then start
+#   ./node.sh height             head block number of this node
+#   ./node.sh check              congestion control, SO_RCVBUF log line, and cc/rb of each p2p connection
+#   ./node.sh load TPS MIN       sets txgen.json to send TPS transactions per second for MIN minutes
 #
 # The node runs build/libs/FullNode.jar with node.conf (config-<site>.conf plus this machine's
 # SR key) and the database in output-directory.
@@ -14,35 +15,71 @@ set -u
 cd "$(dirname "$0")" || exit 1
 match='build/libs/FullNode.jar -c node.conf'
 
+head_number() {
+  curl -s http://127.0.0.1:8090/wallet/getnowblock \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["block_header"]["raw_data"]["number"])'
+}
+
+start_node() {
+  if pgrep -f "$match" > /dev/null; then
+    echo "already running, pid $(pgrep -f "$match")"
+    return 1
+  fi
+  extra=
+  if [ "${1:-}" = rcvbuf0 ]; then
+    extra=-Dtron.p2p.rcvbuf=0
+  fi
+  # Heap: half of the memory, at most 24 GB.
+  heap=$(awk '/MemTotal/ {h = int($2 / 1048576 / 2); if (h > 24) h = 24; print h}' /proc/meminfo)
+  nohup java -Xms"${heap}g" -Xmx"${heap}g" -XX:+UseConcMarkSweepGC -XX:+CMSParallelRemarkEnabled \
+    -XX:ReservedCodeCacheSize=256m -XX:MetaspaceSize=256m -XX:MaxMetaspaceSize=512m \
+    -XX:MaxDirectMemorySize=1g -XX:+HeapDumpOnOutOfMemoryError $extra \
+    -jar build/libs/FullNode.jar -c node.conf -d output-directory --witness >> start.log 2>&1 &
+  echo "started, pid $!, heap ${heap}g, ${extra:-no -Dtron.p2p.rcvbuf}"
+}
+
+# After a restart the node syncs from its head block, and a peer disconnects it with BAD_PROTOCOL
+# when that block is not on the peer's chain. A block this node has just produced may not have
+# reached the peers yet, so stopping waits, at most 30 s, until a newer block is the head.
+stop_node() {
+  pids=$(pgrep -f "$match") || { echo "not running"; return 0; }
+  waited=0
+  while [ "$waited" -lt 30 ]; do
+    head=$(head_number 2> /dev/null)
+    case "$head" in ''|*[!0-9]*) break ;; esac
+    own=$(tac logs/tron.log 2> /dev/null | grep -m1 -o 'Produce block successfully, num: [0-9]*' \
+      | grep -o '[0-9]*$')
+    if [ -z "$own" ] || [ "$head" -gt "$own" ]; then
+      break
+    fi
+    if [ "$waited" -eq 0 ]; then
+      echo "head block $head was produced by this node, waiting for the next block"
+    fi
+    waited=$((waited + 1))
+    sleep 1
+  done
+  if [ "$waited" -eq 30 ]; then
+    echo "head block is still this node's own after 30 s, stopping anyway"
+  fi
+  kill $pids
+  while pgrep -f "$match" > /dev/null; do
+    sleep 1
+  done
+  echo "stopped"
+}
+
 case "${1:-}" in
   start)
-    if pgrep -f "$match" > /dev/null; then
-      echo "already running, pid $(pgrep -f "$match")"
-      exit 1
-    fi
-    extra=
-    if [ "${2:-}" = rcvbuf0 ]; then
-      extra=-Dtron.p2p.rcvbuf=0
-    fi
-    # Heap: half of the memory, at most 24 GB.
-    heap=$(awk '/MemTotal/ {h = int($2 / 1048576 / 2); if (h > 24) h = 24; print h}' /proc/meminfo)
-    nohup java -Xms"${heap}g" -Xmx"${heap}g" -XX:+UseConcMarkSweepGC -XX:+CMSParallelRemarkEnabled \
-      -XX:ReservedCodeCacheSize=256m -XX:MetaspaceSize=256m -XX:MaxMetaspaceSize=512m \
-      -XX:MaxDirectMemorySize=1g -XX:+HeapDumpOnOutOfMemoryError $extra \
-      -jar build/libs/FullNode.jar -c node.conf -d output-directory --witness >> start.log 2>&1 &
-    echo "started, pid $!, heap ${heap}g, ${extra:-no -Dtron.p2p.rcvbuf}"
+    start_node "${2:-}"
     ;;
   stop)
-    pids=$(pgrep -f "$match") || { echo "not running"; exit 0; }
-    kill $pids
-    while pgrep -f "$match" > /dev/null; do
-      sleep 1
-    done
-    echo "stopped"
+    stop_node
+    ;;
+  restart)
+    stop_node && start_node "${2:-}"
     ;;
   height)
-    curl -s http://127.0.0.1:8090/wallet/getnowblock \
-      | python3 -c 'import json,sys; print(json.load(sys.stdin)["block_header"]["raw_data"]["number"])'
+    head_number
     ;;
   check)
     echo "net.ipv4.tcp_congestion_control = $(sysctl -n net.ipv4.tcp_congestion_control)"
@@ -90,7 +127,7 @@ print('txgen.json: %d transactions at %d TPS for %d minutes, expiring %d minutes
 PY
     ;;
   *)
-    sed -n '2,9p' "$0"
+    sed -n '2,10p' "$0"
     exit 1
     ;;
 esac
