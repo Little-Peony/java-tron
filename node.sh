@@ -6,6 +6,7 @@
 #   ./node.sh stop             returns after the process has exited
 #   ./node.sh height           head block number of this node
 #   ./node.sh check            congestion control, SO_RCVBUF log line, and cc/rb of each p2p connection
+#   ./node.sh load TPS MIN     sets txgen.json to send TPS transactions per second for MIN minutes
 #
 # The node runs build/libs/FullNode.jar with node.conf (config-<site>.conf plus this machine's
 # SR key) and the database in output-directory.
@@ -54,8 +55,42 @@ case "${1:-}" in
         print "peer " peer "  " cc "  " rb; peer = ""
       }'
     ;;
+  load)
+    tps=${2:-}
+    min=${3:-}
+    case "$tps" in ''|*[!0-9]*) tps=0 ;; esac
+    case "$min" in ''|*[!0-9]*) min=0 ;; esac
+    # MIN > 5: sampling starts 5 minutes after sending begins.
+    # MIN <= 1320: transactions expire MIN + 60 minutes after creation, and txgen accepts less than 24 hours.
+    if [ "$tps" -lt 1 ] || [ "$min" -le 5 ] || [ "$min" -gt 1320 ]; then
+      echo "usage: ./node.sh load TPS MIN   (TPS >= 1, 5 < MIN <= 1320)" >&2
+      exit 1
+    fi
+    if [ ! -f txgen.json ]; then
+      echo "txgen.json not found: create it from txgen.example.json first" >&2
+      exit 1
+    fi
+    python3 -I - "$tps" "$min" <<'PY'
+import json
+import sys
+
+tps, minutes = int(sys.argv[1]), int(sys.argv[2])
+with open('txgen.json') as f:
+    cfg = json.load(f)
+gen = cfg['generate']
+gen['totalTxCount'] = tps * minutes * 60
+# Covers up to 60 minutes of generation plus the sending time.
+gen['expirationMillis'] = (minutes + 60) * 60000
+cfg['broadcast']['tpsLimit'] = tps
+with open('txgen.json', 'w') as f:
+    json.dump(cfg, f, indent=2)
+    f.write('\n')
+print('txgen.json: %d transactions at %d TPS for %d minutes, expiring %d minutes after creation'
+      % (gen['totalTxCount'], tps, minutes, gen['expirationMillis'] // 60000))
+PY
+    ;;
   *)
-    sed -n '2,8p' "$0"
+    sed -n '2,9p' "$0"
     exit 1
     ;;
 esac
