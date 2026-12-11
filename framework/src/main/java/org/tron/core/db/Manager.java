@@ -191,7 +191,8 @@ import org.tron.protos.contract.BalanceContract;
 public class Manager {
 
   private static final int SHIELDED_TRANS_IN_BLOCK_COUNTS = 1;
-  private static final int PQ_TRANS_IN_BLOCK_COUNTS = 1000;
+  // A produced block holds at most 1,000 PQ transactions per 2,000,000 bytes of block size limit.
+  private static final int PQ_TRANS_IN_BLOCK_COUNTS = ChainConstant.BLOCK_SIZE / 2000;
   private static final String SAVE_BLOCK = "Save block: {}";
   private static final int SLEEP_TIME_OUT = 50;
   private static final int TX_ID_CACHE_SIZE = 100_000;
