@@ -66,7 +66,7 @@ public class Parameter {
     public static final byte[] TRX_SYMBOL_BYTES = "_".getBytes(); // TRX symbol
   }
 
-  public class ChainConstant {
+  public static class ChainConstant {
 
     public static final int MAX_ACTIVE_WITNESS_NUM = 27;
     public static final int WITNESS_STANDBY_LENGTH = 127;
@@ -75,7 +75,7 @@ public class Parameter {
     public static final int MAX_VOTE_NUMBER = 30;
     public static final int SOLIDIFIED_THRESHOLD = 70; // 70%
     public static final int PRIVATE_KEY_LENGTH = 64;
-    public static final int BLOCK_SIZE = 2_000_000;
+    public static final int BLOCK_SIZE = blockSize(System.getProperty("tron.block.size"));
     public static final long CLOCK_MAX_DELAY = 3600000; // 3600 * 1000 ms
     public static final int BLOCK_PRODUCE_TIMEOUT_PERCENT = 50; // 50%
     public static final long PRECISION = 1_000_000;
@@ -91,6 +91,24 @@ public class Parameter {
     public static final long DELEGATE_COST_BASE_SIZE = 275L;
     public static final long WINDOW_SIZE_PRECISION = 1000L;
     public static final long ONE_YEAR_BLOCK_NUMBERS = 10512000L;
+
+    /**
+     * Block size limit in bytes: 2,000,000, or the value of -Dtron.block.size, which the block
+     * propagation test sets on every node. The value must be from 2,000,000 to 5,000,000: a block
+     * message carries up to 1,000 bytes more than the block, and the p2p layer rejects messages
+     * of 5 MiB (5,242,880 bytes) or more.
+     */
+    static int blockSize(String value) {
+      if (value == null) {
+        return 2_000_000;
+      }
+      int size = Integer.parseInt(value.trim());
+      if (size < 2_000_000 || size > 5_000_000) {
+        throw new IllegalArgumentException(
+            "tron.block.size must be from 2000000 to 5000000 bytes, got " + size);
+      }
+      return size;
+    }
   }
 
   public class NodeConstant {
