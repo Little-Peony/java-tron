@@ -3,10 +3,12 @@
 #
 #   ./node.sh start              arms 1, 2 and 1'
 #   ./node.sh start rcvbuf0      arm 3: adds -Dtron.p2p.rcvbuf=0
+#   ./node.sh start rcvbuf0 5mb  arm 4: also adds -Dtron.block.size=5000000 (5 MB blocks)
 #   ./node.sh stop               waits until the head block is not this node's own, then stops it
-#   ./node.sh restart [rcvbuf0]  stop, then start
+#   ./node.sh restart [OPTION]   stop, then start with the same options (rcvbuf0, 5mb)
 #   ./node.sh height             head block number of this node
-#   ./node.sh check              congestion control, SO_RCVBUF log line, and cc/rb of each p2p connection
+#   ./node.sh check              congestion control, SO_RCVBUF, cc/rb of each p2p connection,
+#                                block size limit, and the TCP buffer limits
 #   ./node.sh load TPS MIN       sets txgen.json to send TPS transactions per second for MIN minutes
 #   ./node.sh begin NAME PEER    starts window NAME (e.g. arm1-sg): start block, metrics, RTT, ss sampling
 #   ./node.sh end NAME           ends window NAME: end block, metrics, stats, TCP memory; stops sampling
@@ -18,14 +20,16 @@ set -u
 cd "$(dirname "$0")" || exit 1
 match='build/libs/FullNode.jar -c node.conf'
 
+# /wallet/getblock without parameters returns the head block without its transactions, which
+# stays small when blocks are 5 MB.
 head_number() {
-  curl -s http://127.0.0.1:8090/wallet/getnowblock \
+  curl -s http://127.0.0.1:8090/wallet/getblock \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["block_header"]["raw_data"]["number"])'
 }
 
 # Writes "<head block number> <its timestamp in ms>" to a file; exits when the node does not answer.
 record_head() {
-  block=$(curl -s http://127.0.0.1:8090/wallet/getnowblock | python3 -c \
+  block=$(curl -s http://127.0.0.1:8090/wallet/getblock | python3 -c \
     'import json,sys; h=json.load(sys.stdin)["block_header"]["raw_data"]; print(h["number"], h["timestamp"])' \
     2> /dev/null)
   re='^[0-9]+ [0-9]+$'
@@ -60,22 +64,32 @@ conn_state() {
     }'
 }
 
+# Prints the JVM properties of the start options; fails on an unknown option.
+jvm_options() {
+  opts=
+  for opt in "$@"; do
+    case "$opt" in
+      rcvbuf0) opts="$opts -Dtron.p2p.rcvbuf=0" ;;
+      5mb) opts="$opts -Dtron.block.size=5000000" ;;
+      *) echo "unknown option $opt: the options are rcvbuf0 and 5mb" >&2; return 1 ;;
+    esac
+  done
+  echo "$opts"
+}
+
 start_node() {
   if pgrep -f "$match" > /dev/null; then
     echo "already running, pid $(pgrep -f "$match")"
     return 1
   fi
-  extra=
-  if [ "${1:-}" = rcvbuf0 ]; then
-    extra=-Dtron.p2p.rcvbuf=0
-  fi
+  extra=$(jvm_options "$@") || return 1
   # Heap: half of the memory, at most 24 GB.
   heap=$(awk '/MemTotal/ {h = int($2 / 1048576 / 2); if (h > 24) h = 24; print h}' /proc/meminfo)
   nohup java -Xms"${heap}g" -Xmx"${heap}g" -XX:+UseConcMarkSweepGC -XX:+CMSParallelRemarkEnabled \
     -XX:ReservedCodeCacheSize=256m -XX:MetaspaceSize=256m -XX:MaxMetaspaceSize=512m \
     -XX:MaxDirectMemorySize=1g -XX:+HeapDumpOnOutOfMemoryError $extra \
     -jar build/libs/FullNode.jar -c node.conf -d output-directory --witness >> start.log 2>&1 &
-  echo "started, pid $!, heap ${heap}g, ${extra:-no -Dtron.p2p.rcvbuf}"
+  echo "started, pid $!, heap ${heap}g, JVM properties:${extra:- none}"
 }
 
 # After a restart the node syncs from its head block, and a peer disconnects it with BAD_PROTOCOL
@@ -110,13 +124,16 @@ stop_node() {
 
 case "${1:-}" in
   start)
-    start_node "${2:-}"
+    shift
+    start_node "$@"
     ;;
   stop)
     stop_node
     ;;
   restart)
-    stop_node && start_node "${2:-}"
+    shift
+    # An unknown option fails before the node is stopped.
+    jvm_options "$@" > /dev/null && stop_node && start_node "$@"
     ;;
   height)
     head_number
@@ -125,6 +142,9 @@ case "${1:-}" in
     echo "net.ipv4.tcp_congestion_control = $(sysctl -n net.ipv4.tcp_congestion_control)"
     grep "P2P SO_RCVBUF" logs/tron.log | tail -1
     conn_state
+    grep "Block size limit" logs/tron.log | tail -1
+    echo "net.ipv4.tcp_rmem = $(sysctl -n net.ipv4.tcp_rmem)"
+    echo "net.ipv4.tcp_wmem = $(sysctl -n net.ipv4.tcp_wmem)"
     ;;
   load)
     tps=${2:-}
@@ -244,7 +264,7 @@ PY
     ls "$dir"
     ;;
   *)
-    sed -n '2,13p' "$0"
+    sed -n '2,15p' "$0"
     exit 1
     ;;
 esac
