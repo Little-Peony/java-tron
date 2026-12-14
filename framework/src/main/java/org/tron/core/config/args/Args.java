@@ -1198,6 +1198,8 @@ public class Args extends CommonParameter {
     logger.info("Trx reference block: {}", parameter.getTrxReferenceBlock());
     logger.info("Block size limit: {} bytes, p2p message limit: {} bytes",
         ChainConstant.BLOCK_SIZE, org.tron.p2p.base.Parameter.MAX_MESSAGE_LENGTH);
+    logger.info("P2P message compression: {}",
+        org.tron.p2p.base.Parameter.COMPRESS_MESSAGES ? "on" : "off");
     logger.info("Open full tcp disconnect: {}", parameter.isOpenFullTcpDisconnect());
     logger.info("Node detect enable: {}", parameter.isNodeDetectEnable());
     logger.info("Node effective check enable: {}", parameter.isNodeEffectiveCheckEnable());

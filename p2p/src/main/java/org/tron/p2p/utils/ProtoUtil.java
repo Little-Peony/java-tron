@@ -23,14 +23,21 @@ public class ProtoUtil {
     return DiscardUnknownFieldsParser.wrap(parser).parseFrom(data);
   }
 
-  public static Connect.CompressMessage compressMessage(byte[] data) throws IOException {
+  /**
+   * Wraps data in a CompressMessage: snappy-compressed when compress is true and that makes it
+   * smaller, otherwise as is.
+   */
+  public static Connect.CompressMessage compressMessage(byte[] data, boolean compress)
+      throws IOException {
     Connect.CompressMessage.CompressType type = Connect.CompressMessage.CompressType.uncompress;
     byte[] bytes = data;
 
-    byte[] compressData = Snappy.compress(data);
-    if (compressData.length < bytes.length) {
-      type = Connect.CompressMessage.CompressType.snappy;
-      bytes = compressData;
+    if (compress) {
+      byte[] compressData = Snappy.compress(data);
+      if (compressData.length < bytes.length) {
+        type = Connect.CompressMessage.CompressType.snappy;
+        bytes = compressData;
+      }
     }
 
     return Connect.CompressMessage.newBuilder()

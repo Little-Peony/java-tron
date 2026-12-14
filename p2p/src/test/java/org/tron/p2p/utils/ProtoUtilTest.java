@@ -110,7 +110,7 @@ public class ProtoUtilTest {
   public void testCompressMessage() throws Exception {
     PingMessage p1 = new PingMessage();
 
-    Connect.CompressMessage message = ProtoUtil.compressMessage(p1.getData());
+    Connect.CompressMessage message = ProtoUtil.compressMessage(p1.getData(), true);
 
     byte[] d1 = ProtoUtil.uncompressMessage(message);
 
@@ -119,11 +119,24 @@ public class ProtoUtilTest {
     Assert.assertTrue(p1.getTimeStamp() == p2.getTimeStamp());
 
 
-    Connect.CompressMessage m2 = ProtoUtil.compressMessage(new byte[1000]);
+    Connect.CompressMessage m2 = ProtoUtil.compressMessage(new byte[1000], true);
 
     byte[] d2 = ProtoUtil.uncompressMessage(m2);
 
     Assert.assertTrue(d2.length == 1000);
     Assert.assertTrue(d2[0] == 0);
+  }
+
+  @Test
+  public void compressMessageSendsDataAsIsWhenTurnedOff() throws Exception {
+    byte[] data = new byte[1000];
+    // The same data is compressed when compression is on, so the check below is not vacuous.
+    Assert.assertEquals(Connect.CompressMessage.CompressType.snappy,
+        ProtoUtil.compressMessage(data, true).getType());
+
+    Connect.CompressMessage message = ProtoUtil.compressMessage(data, false);
+    Assert.assertEquals(Connect.CompressMessage.CompressType.uncompress, message.getType());
+    Assert.assertArrayEquals(data, message.getData().toByteArray());
+    Assert.assertArrayEquals(data, ProtoUtil.uncompressMessage(message));
   }
 }

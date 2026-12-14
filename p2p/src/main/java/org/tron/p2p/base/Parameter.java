@@ -72,6 +72,16 @@ public class Parameter {
   public static final int MAX_MESSAGE_LENGTH =
       maxMessageLength(System.getProperty(BLOCK_SIZE_PROPERTY));
 
+  /** JVM system property: false sends messages uncompressed after the handshake. */
+  static final String COMPRESS_PROPERTY = "tron.p2p.compress";
+
+  /**
+   * Whether messages sent after the handshake are snappy-compressed when that makes them smaller.
+   * Peers decode both forms, so turning it off changes only the bytes this node sends.
+   */
+  public static final boolean COMPRESS_MESSAGES =
+      compressMessages(System.getProperty(COMPRESS_PROPERTY));
+
   // Reject frames declaring 1 KiB or more until the HELLO handshake completes.
   public static final int MAX_PRE_HANDSHAKE_LENGTH = 1024;
 
@@ -123,5 +133,15 @@ public class Parameter {
       return limit;
     }
     return size > 5_000_000 ? (int) Math.min(Integer.MAX_VALUE, size + 1024 * 1024) : limit;
+  }
+
+  static boolean compressMessages(String value) {
+    if (StringUtils.isBlank(value) || "true".equalsIgnoreCase(value.trim())) {
+      return true;
+    }
+    if ("false".equalsIgnoreCase(value.trim())) {
+      return false;
+    }
+    throw new IllegalArgumentException(COMPRESS_PROPERTY + " must be true or false, got " + value);
   }
 }

@@ -14,7 +14,7 @@ public class UpgradeController {
     if (!supportCompress(version)) {
       return data;
     }
-    return ProtoUtil.compressMessage(data).toByteArray();
+    return ProtoUtil.compressMessage(data, Parameter.COMPRESS_MESSAGES).toByteArray();
   }
 
   public static byte[] decodeReceiveData(int version, byte[] data)
