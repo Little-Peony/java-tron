@@ -4,11 +4,14 @@
 #   ./node.sh start              arms 1, 2 and 1'
 #   ./node.sh start rcvbuf0      arm 3: adds -Dtron.p2p.rcvbuf=0
 #   ./node.sh start rcvbuf0 5mb  arm 4: also adds -Dtron.block.size=5000000 (5 MB blocks)
+#   ./node.sh start rcvbuf0 10mb also adds -Dtron.block.size=10000000 (10 MB blocks)
+#   ./node.sh start rcvbuf0 10mb nocompress
+#                                also adds -Dtron.p2p.compress=false: p2p messages go out uncompressed
 #   ./node.sh stop               waits until the head block is not this node's own, then stops it
-#   ./node.sh restart [OPTION]   stop, then start with the same options (rcvbuf0, 5mb)
+#   ./node.sh restart [OPTION]   stop, then start with the same options (rcvbuf0, 5mb, 10mb, nocompress)
 #   ./node.sh height             head block number of this node
 #   ./node.sh check              congestion control, SO_RCVBUF, cc/rb of each p2p connection,
-#                                block size limit, and the TCP buffer limits
+#                                block size limit, p2p compression, and the TCP buffer limits
 #   ./node.sh load TPS MIN       sets txgen.json to send TPS transactions per second for MIN minutes
 #   ./node.sh begin NAME PEER    starts window NAME (e.g. arm1-sg): start block, metrics, RTT, ss sampling
 #   ./node.sh end NAME           ends window NAME: end block, metrics, stats, TCP memory; stops sampling
@@ -21,7 +24,7 @@ cd "$(dirname "$0")" || exit 1
 match='build/libs/FullNode.jar -c node.conf'
 
 # /wallet/getblock without parameters returns the head block without its transactions, which
-# stays small when blocks are 5 MB.
+# stays small when blocks are 5 or 10 MB.
 head_number() {
   curl -s http://127.0.0.1:8090/wallet/getblock \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["block_header"]["raw_data"]["number"])'
@@ -71,7 +74,9 @@ jvm_options() {
     case "$opt" in
       rcvbuf0) opts="$opts -Dtron.p2p.rcvbuf=0" ;;
       5mb) opts="$opts -Dtron.block.size=5000000" ;;
-      *) echo "unknown option $opt: the options are rcvbuf0 and 5mb" >&2; return 1 ;;
+      10mb) opts="$opts -Dtron.block.size=10000000" ;;
+      nocompress) opts="$opts -Dtron.p2p.compress=false" ;;
+      *) echo "unknown option $opt: the options are rcvbuf0, 5mb, 10mb and nocompress" >&2; return 1 ;;
     esac
   done
   echo "$opts"
@@ -143,6 +148,7 @@ case "${1:-}" in
     grep "P2P SO_RCVBUF" logs/tron.log | tail -1
     conn_state
     grep "Block size limit" logs/tron.log | tail -1
+    grep "P2P message compression" logs/tron.log | tail -1
     echo "net.ipv4.tcp_rmem = $(sysctl -n net.ipv4.tcp_rmem)"
     echo "net.ipv4.tcp_wmem = $(sysctl -n net.ipv4.tcp_wmem)"
     ;;
