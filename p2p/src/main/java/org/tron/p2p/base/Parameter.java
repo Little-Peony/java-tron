@@ -61,7 +61,16 @@ public class Parameter {
 
   public static final long DEFAULT_BAN_TIME = 60_000;
 
-  public static final int MAX_MESSAGE_LENGTH = 5 * 1024 * 1024;
+  /** JVM system property with the block size limit in bytes, which java-tron validates. */
+  static final String BLOCK_SIZE_PROPERTY = "tron.block.size";
+
+  /**
+   * Max length in bytes of a message after the handshake, both on the wire and decompressed:
+   * 5 MiB, or the block size limit plus 1 MiB when -Dtron.block.size is above 5,000,000, so that
+   * a full block message still fits.
+   */
+  public static final int MAX_MESSAGE_LENGTH =
+      maxMessageLength(System.getProperty(BLOCK_SIZE_PROPERTY));
 
   // Reject frames declaring 1 KiB or more until the HELLO handshake completes.
   public static final int MAX_PRE_HANDSHAKE_LENGTH = 1024;
@@ -99,5 +108,20 @@ public class Parameter {
           ByteArray.fromString(Parameter.p2pConfig.getIpv6())));
     }
     return builder.build();
+  }
+
+  static int maxMessageLength(String blockSize) {
+    int limit = 5 * 1024 * 1024;
+    if (blockSize == null) {
+      return limit;
+    }
+    long size;
+    try {
+      size = Long.parseLong(blockSize.trim());
+    } catch (NumberFormatException e) {
+      // ChainConstant.BLOCK_SIZE rejects the value and stops the node at startup.
+      return limit;
+    }
+    return size > 5_000_000 ? (int) Math.min(Integer.MAX_VALUE, size + 1024 * 1024) : limit;
   }
 }

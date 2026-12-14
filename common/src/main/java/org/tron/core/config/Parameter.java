@@ -94,18 +94,19 @@ public class Parameter {
 
     /**
      * Block size limit in bytes: 2,000,000, or the value of -Dtron.block.size, which the block
-     * propagation test sets on every node. The value must be from 2,000,000 to 5,000,000: a block
-     * message carries up to 1,000 bytes more than the block, and the p2p layer rejects messages
-     * of 5 MiB (5,242,880 bytes) or more.
+     * propagation test sets on every node. The value must be from 2,000,000 to 10,000,000. A block
+     * message carries up to 1,000 bytes more than the block; the p2p layer reads the same property
+     * and, above 5,000,000, accepts messages up to the block size plus 1 MiB
+     * ({@code org.tron.p2p.base.Parameter.MAX_MESSAGE_LENGTH}).
      */
     static int blockSize(String value) {
       if (value == null) {
         return 2_000_000;
       }
       int size = Integer.parseInt(value.trim());
-      if (size < 2_000_000 || size > 5_000_000) {
+      if (size < 2_000_000 || size > 10_000_000) {
         throw new IllegalArgumentException(
-            "tron.block.size must be from 2000000 to 5000000 bytes, got " + size);
+            "tron.block.size must be from 2000000 to 10000000 bytes, got " + size);
       }
       return size;
     }

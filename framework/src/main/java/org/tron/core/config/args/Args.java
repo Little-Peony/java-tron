@@ -1196,7 +1196,8 @@ public class Args extends CommonParameter {
     logger.info("Max connection with same IP: {}", parameter.getMaxConnectionsWithSameIp());
     logger.info("Solidity threads: {}", parameter.getSolidityThreads());
     logger.info("Trx reference block: {}", parameter.getTrxReferenceBlock());
-    logger.info("Block size limit: {} bytes", ChainConstant.BLOCK_SIZE);
+    logger.info("Block size limit: {} bytes, p2p message limit: {} bytes",
+        ChainConstant.BLOCK_SIZE, org.tron.p2p.base.Parameter.MAX_MESSAGE_LENGTH);
     logger.info("Open full tcp disconnect: {}", parameter.isOpenFullTcpDisconnect());
     logger.info("Node detect enable: {}", parameter.isNodeDetectEnable());
     logger.info("Node effective check enable: {}", parameter.isNodeEffectiveCheckEnable());
