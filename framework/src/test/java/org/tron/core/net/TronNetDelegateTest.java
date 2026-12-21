@@ -1,6 +1,7 @@
 package org.tron.core.net;
 
 import static org.mockito.Mockito.mock;
+import static org.tron.core.config.Parameter.ChainConstant.BLOCK_SIZE;
 
 import com.google.protobuf.ByteString;
 import java.lang.reflect.Field;
@@ -143,6 +144,44 @@ public class TronNetDelegateTest {
 
     Assert.assertTrue(block.generatedByMyself);
     Mockito.verify(dbManager, Mockito.times(1)).pushBlock(Mockito.any());
+  }
+
+  @Test
+  public void testProcessedBlockRefreshesBlockSizeLimit() throws Exception {
+    Args.setParam(new String[] {}, TestConstants.TEST_CONF);
+    TronNetDelegate tronNetDelegate = new TronNetDelegate();
+
+    Manager dbManager = Mockito.mock(Manager.class);
+    Mockito.when(dbManager.getLatestSolidityNumShutDown()).thenReturn(0L);
+    Mockito.when(dbManager.getBlockedTimer()).thenReturn(new ThreadLocal<>());
+
+    DynamicPropertiesStore properties = Mockito.mock(DynamicPropertiesStore.class);
+    Mockito.when(properties.getMaxBlockSize()).thenReturn(5_000_000L);
+    ChainBaseManager chainBaseManager = Mockito.mock(ChainBaseManager.class);
+    Mockito.when(chainBaseManager.getHeadBlockId())
+        .thenReturn(new BlockCapsule.BlockId(Sha256Hash.ZERO_HASH, 0L));
+    Mockito.when(chainBaseManager.getDynamicPropertiesStore()).thenReturn(properties);
+
+    setField(tronNetDelegate, "dbManager", dbManager);
+    setField(tronNetDelegate, "chainBaseManager", chainBaseManager);
+
+    try {
+      Assert.assertEquals(BLOCK_SIZE + 1_000, BlockSizeLimit.getMaxBlockMessageSize());
+      BlockCapsule block = new BlockCapsule(1, Sha256Hash.ZERO_HASH, 0L, ByteString.EMPTY);
+      tronNetDelegate.processBlock(block, true);
+
+      Mockito.verify(dbManager).pushBlock(block);
+      Assert.assertEquals(5_001_000, BlockSizeLimit.getMaxBlockMessageSize());
+
+      // A failed refresh keeps the limit and does not fail the pushed block.
+      Mockito.when(chainBaseManager.getDynamicPropertiesStore())
+          .thenThrow(new IllegalStateException("store closed"));
+      tronNetDelegate.processBlock(
+          new BlockCapsule(2, block.getBlockId(), 0L, ByteString.EMPTY), true);
+      Assert.assertEquals(5_001_000, BlockSizeLimit.getMaxBlockMessageSize());
+    } finally {
+      BlockSizeLimit.update(BLOCK_SIZE);
+    }
   }
 
   @Test

@@ -109,6 +109,7 @@ public class TronNetServicePeerManagementTest {
       setField("parameter", parameter);
       setField("nodePersistService", nodePersistService);
       setField("peerManagementService", peerManagementService);
+      setField("tronNetDelegate", Mockito.mock(TronNetDelegate.class));
       setField("p2pEventHandler", Mockito.mock(P2pEventHandlerImpl.class));
       setField("advService", Mockito.mock(AdvService.class));
       setField("syncService", Mockito.mock(SyncService.class));

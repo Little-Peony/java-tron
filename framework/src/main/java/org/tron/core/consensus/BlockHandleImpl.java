@@ -11,6 +11,7 @@ import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.base.State;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.db.Manager;
+import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.TronNetService;
 import org.tron.core.net.message.adv.BlockMessage;
 
@@ -26,6 +27,9 @@ public class BlockHandleImpl implements BlockHandle {
 
   @Autowired
   private TronNetService tronNetService;
+
+  @Autowired
+  private TronNetDelegate tronNetDelegate;
 
   @Autowired
   private Consensus consensus;
@@ -52,6 +56,8 @@ public class BlockHandleImpl implements BlockHandle {
       BlockMessage blockMessage = new BlockMessage(blockCapsule);
       tronNetService.broadcast(blockMessage);
       manager.pushBlock(blockCapsule);
+      // A produced block does not pass through TronNetDelegate.processBlock.
+      tronNetDelegate.refreshBlockSizeLimit();
     } catch (Exception e) {
       logger.error("Handle block {} failed.", blockCapsule.getBlockId().getString(), e);
       return null;

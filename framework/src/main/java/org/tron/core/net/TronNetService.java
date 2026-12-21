@@ -45,6 +45,9 @@ public class TronNetService {
   private static P2pService p2pService = new P2pService();
 
   @Autowired
+  private TronNetDelegate tronNetDelegate;
+
+  @Autowired
   private AdvService advService;
 
   @Autowired
@@ -91,6 +94,7 @@ public class TronNetService {
   public void start() {
     try {
       init = true;
+      tronNetDelegate.refreshBlockSizeLimit();
       P2pConfig config = getConfig();
       peerManagementService.configure(config);
       setP2pConfig(config);

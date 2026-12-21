@@ -285,6 +285,7 @@ public class TronNetDelegate {
           dbManager.pushBlock(block);
           Metrics.histogramObserve(timer);
           freshBlockId.put(blockId, System.currentTimeMillis());
+          refreshBlockSizeLimit();
           logger.info("Success process block {}", blockId.getString());
           if (!backupServerStartFlag
               && System.currentTimeMillis() - block.getTimeStamp() < BLOCK_PRODUCED_INTERVAL) {
@@ -314,6 +315,18 @@ public class TronNetDelegate {
         logger.error("Process block failed, {}, reason: {}", blockId.getString(), e.getMessage());
         throw new P2pException(TypeEnum.BAD_BLOCK, e);
       }
+    }
+  }
+
+  /**
+   * Applies the MAX_BLOCK_SIZE value of the head state to the network layer. A failure keeps the
+   * previous value and never fails the block that was just pushed; the next block retries.
+   */
+  public void refreshBlockSizeLimit() {
+    try {
+      BlockSizeLimit.update(chainBaseManager.getDynamicPropertiesStore().getMaxBlockSize());
+    } catch (RuntimeException e) {
+      logger.error("Refresh block size limit failed", e);
     }
   }
 
